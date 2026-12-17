@@ -11,6 +11,12 @@ import type { ActionItem, ChatMessage, Citation, Insights, Meeting, MeetingDetai
 
 type Tab = "transcript" | "timeline" | "insights" | "chat";
 type Scope = "meeting" | "corpus";
+type ChatSession = {
+  messages: ChatMessage[];
+  input: string;
+  busy: boolean;
+  error: string;
+};
 
 const speakerPalette = [
   "speaker-blue", "speaker-violet", "speaker-orange", "speaker-green", "speaker-pink", "speaker-cyan",
@@ -79,13 +85,14 @@ function normalizeAction(item: unknown): ActionItem {
 }
 
 function App() {
+  const createChatSession = (): ChatSession => ({ messages: [], input: "", busy: false, error: "" });
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MeetingDetail | null>(null);
   const [insights, setInsights] = useState<Insights | null>(null);
   const [analysisFallbackModel, setAnalysisFallbackModel] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("transcript");
-  const [scope, setScope] = useState<Scope>("meeting");
+  const [allMeetingsChatOpen, setAllMeetingsChatOpen] = useState(false);
   const [meetingSearch, setMeetingSearch] = useState("");
   const [transcriptSearch, setTranscriptSearch] = useState("");
   const [loadingList, setLoadingList] = useState(true);
@@ -97,10 +104,8 @@ function App() {
   const [uploadFiles, setUploadFiles] = useState<UploadFileState[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatError, setChatError] = useState("");
+  const [meetingChat, setMeetingChat] = useState<ChatSession>(createChatSession);
+  const [allMeetingsChat, setAllMeetingsChat] = useState<ChatSession>(createChatSession);
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
   const transcriptRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -157,8 +162,8 @@ function App() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (activeTab === "chat") chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeTab, chatMessages, chatBusy]);
+    if (allMeetingsChatOpen || activeTab === "chat") chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeTab, allMeetingsChatOpen, meetingChat.messages, meetingChat.busy, allMeetingsChat.messages, allMeetingsChat.busy]);
 
   useEffect(() => {
     if (activeTab === "transcript" && highlightedLine !== null) {
@@ -182,12 +187,18 @@ function App() {
   }, [transcript, transcriptSearch]);
 
   function chooseMeeting(id: string) {
+    if (id !== selectedId) setMeetingChat(createChatSession());
     setSelectedId(id);
-    setScope("meeting");
+    setAllMeetingsChatOpen(false);
     setMobileSidebar(false);
     setActiveTab("transcript");
     setHighlightedLine(null);
     setTranscriptSearch("");
+  }
+
+  function openAllMeetingsChat() {
+    setAllMeetingsChatOpen(true);
+    setMobileSidebar(false);
   }
 
   function jumpToTranscript(index: number) {
@@ -285,37 +296,47 @@ function App() {
       const next = meetings.filter((meeting) => meeting.id !== selectedMeeting.id);
       setMeetings(next);
       setSelectedId(next[0]?.id ?? null);
-      setChatMessages([]);
+      setMeetingChat(createChatSession());
     } catch (error) {
       setPageError(error instanceof Error ? error.message : "Unable to delete this meeting.");
     }
   }
 
-  async function sendChat(event: FormEvent) {
+  async function sendChat(event: FormEvent, acrossAllMeetings: boolean) {
     event.preventDefault();
-    const message = chatInput.trim();
-    if (!message || chatBusy) return;
-    setChatInput("");
-    setChatError("");
-    const previous = chatMessages;
-    setChatMessages((current) => [...current, { role: "user", content: message }]);
-    setChatBusy(true);
+    const session = acrossAllMeetings ? allMeetingsChat : meetingChat;
+    const setSession = acrossAllMeetings ? setAllMeetingsChat : setMeetingChat;
+    const message = session.input.trim();
+    if (!message || session.busy || (!acrossAllMeetings && !selectedId)) return;
+    setSession((current) => ({
+      ...current,
+      input: "",
+      error: "",
+      messages: [...current.messages, { role: "user", content: message }],
+      busy: true,
+    }));
     try {
       const result = await api.chat(
         message,
-        scope === "corpus" ? null : selectedId,
-        previous.map(({ role, content }) => ({ role, content })),
+        acrossAllMeetings ? null : selectedId,
+        session.messages.map(({ role, content }) => ({ role, content })),
       );
-      setChatMessages((current) => [...current, {
-        role: "assistant",
-        content: result.answer,
-        citations: result.citations ?? [],
-        fallbackModel: result.fallback_used ? result.model_used || "Fallback model" : undefined,
-      }]);
+      setSession((current) => ({
+        ...current,
+        messages: [...current.messages, {
+          role: "assistant",
+          content: result.answer,
+          citations: result.citations ?? [],
+          fallbackModel: result.fallback_used ? result.model_used || "Fallback model" : undefined,
+        }],
+      }));
     } catch (error) {
-      setChatError(error instanceof Error ? error.message : "Unable to send your message.");
+      setSession((current) => ({
+        ...current,
+        error: error instanceof Error ? error.message : "Unable to send your message.",
+      }));
     } finally {
-      setChatBusy(false);
+      setSession((current) => ({ ...current, busy: false }));
     }
   }
 
@@ -324,8 +345,8 @@ function App() {
       setPageError(`The cited meeting (${citation.meeting_id}) is not in the current meeting list.`);
       return;
     }
-    setScope("meeting");
     setSelectedId(citation.meeting_id);
+    setAllMeetingsChatOpen(false);
     setActiveTab("transcript");
     setHighlightedLine(null);
     try {
@@ -368,10 +389,15 @@ function App() {
           <span className="side-label">Workspace</span>
           <ChevronDown size={14} className="muted" />
         </div>
-        <div className="scope-switch" role="group" aria-label="Chat scope">
-          <button className={scope === "meeting" ? "scope-active" : ""} onClick={() => setScope("meeting")}><FileText size={14} /> This meeting</button>
-          <button className={scope === "corpus" ? "scope-active" : ""} onClick={() => setScope("corpus")}><Users size={14} /> All meetings</button>
-        </div>
+        <button
+          className={`all-meetings-chat-link ${allMeetingsChatOpen ? "all-meetings-chat-link-active" : ""}`}
+          aria-current={allMeetingsChatOpen ? "page" : undefined}
+          onClick={openAllMeetingsChat}
+        >
+          <span className="all-meetings-chat-icon"><MessageCircle size={16} /></span>
+          <span className="all-meetings-chat-copy"><strong>All meetings chat</strong><small>Ask across transcripts</small></span>
+          <ArrowUpRight size={14} className="all-meetings-chat-arrow" />
+        </button>
         <div className="meeting-list-heading">
           <span className="side-label">Your meetings</span>
           <button className="icon-button small-icon" onClick={() => void loadMeetings()} aria-label="Refresh meetings"><ArrowDown size={14} className="refresh-icon" /></button>
@@ -418,7 +444,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <button className="icon-button mobile-menu" aria-label="Open meeting explorer" onClick={() => setMobileSidebar(true)}><AlignLeft size={20} /></button>
-          <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{scope === "corpus" ? "Cross-corpus" : "Meetings"}</strong></div>
+          <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{allMeetingsChatOpen ? "All meetings chat" : "Meetings"}</strong></div>
           <div className="topbar-actions">
             <button className="topbar-upload" onClick={() => setUploadOpen(true)}><Upload size={15} /> <span>Upload files</span></button>
             <button className="user-avatar" aria-label="Workspace profile">M</button>
@@ -428,7 +454,31 @@ function App() {
         <div className="workspace-scroll">
           {pageError && <div className="error-banner" role="alert"><CircleAlert size={17} /><span>{pageError}</span><button onClick={() => setPageError("")} aria-label="Dismiss error"><X size={16} /></button></div>}
           <div className="workspace-content">
-            {!selectedMeeting && !loadingList ? (
+            {allMeetingsChatOpen ? (
+              <section className="all-meetings-chat-view">
+                <div className="all-meetings-chat-heading">
+                  <span className="eyebrow">WORKSPACE CHAT</span>
+                  <h1>Chat with all meetings</h1>
+                  <p>Ask questions across every uploaded transcript, with cited speakers and timestamps.</p>
+                </div>
+                <div className="all-meetings-chat-card">
+                  <ChatPanel
+                    scope="corpus"
+                    messages={allMeetingsChat.messages}
+                    input={allMeetingsChat.input}
+                    setInput={(input) => setAllMeetingsChat((current) => ({ ...current, input }))}
+                    onSend={(event) => void sendChat(event, true)}
+                    busy={allMeetingsChat.busy}
+                    error={allMeetingsChat.error}
+                    clearError={() => setAllMeetingsChat((current) => ({ ...current, error: "" }))}
+                    meetingTitle=""
+                    canChat
+                    onCitation={(citation) => void openCitation(citation)}
+                    endRef={chatEndRef}
+                  />
+                </div>
+              </section>
+            ) : !selectedMeeting && !loadingList ? (
               <div className="welcome-panel">
                 <div className="welcome-icon"><AudioLines size={27} /></div>
                 <span className="eyebrow">YOUR MEETING WORKSPACE</span>
@@ -513,16 +563,16 @@ function App() {
                     />
                   ) : (
                     <ChatPanel
-                      messages={chatMessages}
-                      input={chatInput}
-                      setInput={setChatInput}
-                      onSend={sendChat}
-                      busy={chatBusy}
-                      error={chatError}
-                      clearError={() => setChatError("")}
-                      scope={scope}
+                      scope="meeting"
+                      messages={meetingChat.messages}
+                      input={meetingChat.input}
+                      setInput={(input) => setMeetingChat((current) => ({ ...current, input }))}
+                      onSend={(event) => void sendChat(event, false)}
+                      busy={meetingChat.busy}
+                      error={meetingChat.error}
+                      clearError={() => setMeetingChat((current) => ({ ...current, error: "" }))}
                       meetingTitle={meetingName}
-                      selectedId={selectedId}
+                      canChat={Boolean(selectedId)}
                       onCitation={(citation) => void openCitation(citation)}
                       endRef={chatEndRef}
                     />
@@ -844,7 +894,7 @@ function InsightsPanel({ insights, meeting, fallbackModel, loading, onGenerate, 
   );
 }
 
-function ChatPanel({ messages, input, setInput, onSend, busy, error, clearError, scope, meetingTitle, selectedId, onCitation, endRef }: {
+function ChatPanel({ messages, input, setInput, onSend, busy, error, clearError, scope, meetingTitle, canChat, onCitation, endRef }: {
   messages: ChatMessage[];
   input: string;
   setInput: (value: string) => void;
@@ -854,22 +904,27 @@ function ChatPanel({ messages, input, setInput, onSend, busy, error, clearError,
   clearError: () => void;
   scope: Scope;
   meetingTitle: string;
-  selectedId: string | null;
+  canChat: boolean;
   onCitation: (citation: Citation) => void;
   endRef: React.RefObject<HTMLDivElement>;
 }) {
   return (
     <section className="chat-panel">
       <div className="chat-header">
-        <div><div className="chat-title-icon"><MessageCircle size={17} /></div><div><h2>Ask your meetings</h2><p>Get answers grounded in your transcripts.</p></div></div>
-        <span className="chat-scope"><span />{scope === "corpus" ? "All meetings" : meetingTitle}</span>
+        <div className="chat-heading">
+          <div className="chat-title-icon"><MessageCircle size={17} /></div>
+          <div><h2>{scope === "corpus" ? "Ask across your meetings" : "Ask about this meeting"}</h2><p>Get answers grounded in your transcripts.</p></div>
+        </div>
+        <span className={`chat-mode-pill ${scope === "corpus" ? "chat-mode-pill-corpus" : ""}`}>
+          <i />{scope === "corpus" ? "All meetings" : meetingTitle}
+        </span>
       </div>
       <div className="chat-scroll">
         {messages.length === 0 ? (
           <div className="chat-welcome">
             <div className="chat-welcome-orb"><Sparkles size={21} /></div>
             <h3>What would you like to know?</h3>
-            <p>{scope === "corpus" ? "Ask a question across all your meeting transcripts." : selectedId ? "Ask a question about this meeting. Answers include links to the transcript." : "Choose a meeting or switch to cross-corpus to get started."}</p>
+            <p>{scope === "corpus" ? "Ask a question across all your meeting transcripts." : canChat ? "Ask a question about this meeting. Answers include links to the transcript." : "Select a meeting to start a conversation."}</p>
             <div className="suggestion-row">
               {["What are the key takeaways?", "List the next steps", "What decisions were made?"].map((suggestion) => <button key={suggestion} onClick={() => setInput(suggestion)}>{suggestion}<ArrowUpRight size={13} /></button>)}
             </div>
@@ -892,7 +947,7 @@ function ChatPanel({ messages, input, setInput, onSend, busy, error, clearError,
       <div className="chat-compose-area">
         {error && <div className="chat-error" role="alert"><CircleAlert size={15} />{error}<button onClick={clearError} aria-label="Dismiss error"><X size={14} /></button></div>}
         <form className="chat-composer" onSubmit={onSend}>
-          <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder={scope === "corpus" ? "Ask across all your meetings…" : "Ask anything about this meeting…"} rows={1} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+          <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder={scope === "corpus" ? "Ask across all your meetings…" : "Ask anything about this meeting…"} rows={1} disabled={!canChat} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
           <div className="composer-footer"><span><span className="composer-scope-dot" /> {scope === "corpus" ? "Searching all meetings" : "Searching this meeting"}</span><button type="submit" disabled={!input.trim() || busy}><Send size={15} /></button></div>
         </form>
         <div className="chat-disclaimer">AI can make mistakes. Check the cited transcript for context.</div>
