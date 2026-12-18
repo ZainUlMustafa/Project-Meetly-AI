@@ -1,4 +1,6 @@
 .env
+frontend/.env.local
+supabase/.temp/
 .venv/
 node_modules/
 dist/

@@ -1,63 +1,97 @@
 # Meeting Intelligence System
 
-A local full-stack app for uploading timestamped meeting transcripts, generating
-AI minutes, searching transcript excerpts, and asking evidence-grounded questions.
-The backend uses Gemini for analysis/chat, local Sentence Transformers for
-embeddings, and Supabase for storage/search; the frontend runs with Vite.
-Gemini uses `gemini-3.5-flash-lite` for analysis and chat, falling back to
-`gemini-3.1-flash-lite` only when the primary model is unavailable. Fallback use
-is reported by the API and shown in the UI.
+A React app for uploading timestamped transcripts, generating AI minutes, and
+asking evidence-grounded questions. The API runs as an authenticated Supabase
+Edge Function; Supabase Auth, PostgreSQL, and Storage hold user-isolated data.
+Gemini handles analysis and chat, while PostgreSQL full-text search retrieves
+transcript excerpts without an embedding model.
 
-## Prerequisites
+## 1. Set up Supabase
 
-- Python 3.11 or newer
-- Node.js 20 or newer
-- A Supabase project
-- A Google Gemini API key
+Create a Supabase project. In its SQL Editor, run
+[`supabase/schema.sql`](./supabase/schema.sql). This creates the tables,
+full-text search RPC, private transcript bucket, and row-level security
+policies. Users can access only their own meetings and transcript files.
 
-## 1. Configure Supabase
+Enable the Email provider under **Authentication → Providers**. Set the
+project's Site URL and allowed redirect URLs to include your frontend URL, such
+as `http://localhost:5173` during local frontend development. For production
+email confirmation, configure an SMTP provider in Supabase Auth.
 
-In the Supabase SQL Editor, run [`supabase/schema.sql`](./supabase/schema.sql).
-It enables `pgvector`, creates the meeting and chunk tables, adds the
-`match_transcript_chunks` RPC and creates a private `transcripts` storage bucket.
-The backend uses the Supabase service-role key, so keep it server-side and never
-put it in frontend environment variables.
-Transcript and query embeddings use the local
-[`all-mpnet-base-v2`](https://huggingface.co/sentence-transformers/all-mpnet-base-v2)
-model. It produces 768-dimensional vectors to match the `vector(768)` database
-column and avoids Gemini embedding API quotas. Its model weights download from
-Hugging Face on the first embedding request; inference runs locally on CPU.
+### Assign existing meetings to an account
 
-## 2. Configure and run the backend
+The migration adds a nullable `user_id` so existing rows are not deleted.
+They remain hidden until assigned. After creating your first account in the
+app, run this in the SQL Editor, replacing the email:
 
-From the repository root:
+```sql
+update public.meetings as meeting
+set user_id = auth_user.id
+from auth.users as auth_user
+where lower(auth_user.email) = lower('you@example.com')
+  and meeting.user_id is null;
+```
+
+Verify ownership before making the column non-null:
+
+```sql
+select count(*) as unassigned_meetings
+from public.meetings
+where user_id is null;
+```
+
+If that count is zero, you can optionally enforce ownership at the schema level:
+
+```sql
+alter table public.meetings alter column user_id set not null;
+```
+
+## 2. Deploy the Edge Function
+
+Install the Supabase CLI if needed. On macOS:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
-cp backend/.env.example backend/.env
+brew install supabase/tap/supabase
 ```
 
-Edit `backend/.env` and set:
-
-```dotenv
-GEMINI_API_KEY=your-gemini-api-key
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-```
-
-Start Flask from the repository root:
+Then, from the repository root:
 
 ```bash
-.venv/bin/python backend/app.py
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase secrets set GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+supabase secrets set ALLOWED_ORIGIN=http://localhost:5173
+supabase functions deploy api
 ```
 
-The API is available at `http://localhost:5050/api`.
+For production, update `ALLOWED_ORIGIN` to your deployed frontend origin (for
+example, `https://your-app.example.com`).
 
-## 3. Run the frontend
+Supabase provides `SUPABASE_URL` and `SUPABASE_ANON_KEY` to the function.
+The function validates each signed-in user's JWT and uses that user's access
+token with RLS; it does not need a service-role key. Keep `GEMINI_API_KEY`
+server-side as a function secret. The `verify_jwt` setting is enabled in
+[`supabase/config.toml`](./supabase/config.toml).
 
-In a second terminal, from the repository root:
+The function exposes:
+
+- `GET /meetings` and `GET /meetings/:id`
+- `POST /upload`
+- `POST /meetings/:id/analyze`
+- `POST /chat`
+- `DELETE /meetings/:id`
+
+## 3. Configure and run the frontend
+
+Copy the example environment file and fill in the project's URL and public
+anon/publishable key. These values are intended to be used in a browser; never
+put a service-role key or Gemini key in this file.
+
+```bash
+cp frontend/.env.example frontend/.env.local
+```
+
+Then install and run the frontend:
 
 ```bash
 cd frontend
@@ -65,30 +99,42 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`).
-The frontend defaults to the local Flask API. To override it, set
-`VITE_API_BASE_URL` in `frontend/.env.local`.
+Open the Vite URL (normally `http://localhost:5173`), create an account, and
+sign in. The frontend calls the deployed Supabase API even while Vite is
+running locally. The Flask sources in `backend/` are legacy and incompatible
+with the authenticated full-text-search schema; do not run or deploy them.
 
-## 4. Prepare sample transcripts (optional)
+To make the website available online, build it with `npm run build` and deploy
+the frontend's `dist/` output to a static host such as Vercel or Netlify. Set
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in that host's build environment.
 
-The AMI dataset is streamed and only transcript columns are read; audio is not
-decoded. Install the optional exporter dependency and generate the first ten
-training meetings:
+### Frontend structure
+
+- `frontend/src/components/` contains reusable interface pieces such as the meeting sidebar, transcript viewer, chat panel, and upload dialog.
+- `frontend/src/pages/` contains the authentication and signed-in workspace pages.
+- `frontend/src/services/` contains Supabase setup and API requests.
+- `frontend/src/utils/` contains shared display and meeting-data helpers.
+
+## Search behavior
+
+Transcript chunks are indexed with PostgreSQL `tsvector` and a GIN index.
+Search works well when questions share important terms with the transcript and
+supports English word forms, but unlike vector search it may miss synonyms or
+paraphrases with little vocabulary overlap. Gemini still reasons over retrieved
+evidence and cites speakers and timestamps; it does not create embeddings.
+The migration keeps the old vector column nullable for compatibility, but the
+Edge Function no longer reads or writes it.
+
+## Optional: prepare sample transcripts
+
+The AMI exporter is independent of the web app. With Python 3.11 or newer:
 
 ```bash
-.venv/bin/python -m pip install datasets
-.venv/bin/python scripts/prepare_ami_transcripts.py
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install datasets
+python scripts/prepare_ami_transcripts.py
 ```
 
-Files are written to `./sample_transcripts/`. To change the split or number of
-meetings:
-
-```bash
-.venv/bin/python scripts/prepare_ami_transcripts.py \
-  --split validation \
-  --max-meetings 15 \
-  --output-dir ./sample_transcripts
-```
-
-Use the app's upload control to upload one or more generated `.txt` files.
-The public dataset can be accessed without a Hugging Face token.
+Files are written to `./sample_transcripts/`. The public dataset can be accessed
+without a Hugging Face token.

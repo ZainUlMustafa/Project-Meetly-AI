@@ -67,3 +67,12 @@ export type UploadFileState = {
   status: "queued" | "uploading" | "done" | "error";
   message?: string;
 };
+
+export type WorkspaceTab = "transcript" | "timeline" | "insights" | "chat";
+
+export type ChatSession = {
+  messages: ChatMessage[];
+  input: string;
+  busy: boolean;
+  error: string;
+};

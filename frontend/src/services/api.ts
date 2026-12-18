@@ -1,13 +1,24 @@
-import type { Insights, Meeting, MeetingDetail } from "./types";
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5050/api").replace(/\/$/, "");
+import type { Insights, Meeting, MeetingDetail } from "../types";
+import { supabase, supabaseAnonKeyValue, supabaseFunctionBaseUrl } from "./supabase";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!supabase || !supabaseFunctionBaseUrl) {
+    throw new Error("Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local.");
+  }
+  const { data, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw new Error(`Unable to read your session: ${sessionError.message}`);
+  const accessToken = data.session?.access_token;
+  if (!accessToken) throw new Error("Sign in to access your meeting workspace.");
+
+  const headers = new Headers(init?.headers);
+  headers.set("apikey", supabaseAnonKeyValue);
+  headers.set("Authorization", `Bearer ${accessToken}`);
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, init);
+    response = await fetch(`${supabaseFunctionBaseUrl}${path}`, { ...init, headers });
   } catch {
-    throw new Error(`Could not connect to the API at ${API_BASE}. Check that the server is running.`);
+    throw new Error("Could not connect to the Supabase API. Check the Edge Function deployment and network.");
   }
 
   if (!response.ok) {
@@ -53,7 +64,7 @@ export const api = {
   chat(message: string, meetingId: string | null, history: Array<{ role: string; content: string }>) {
     return request<{
       answer: string;
-      citations?: import("./types").Citation[];
+      citations?: import("../types").Citation[];
       model_used?: string;
       fallback_used?: boolean;
     }>("/chat", {
@@ -67,20 +78,3 @@ export const api = {
   },
 };
 
-export function formatTime(seconds?: number) {
-  if (seconds === undefined || !Number.isFinite(seconds)) return "—";
-  const total = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
-    : `${minutes}:${String(secs).padStart(2, "0")}`;
-}
-
-export function formatDuration(seconds?: number) {
-  if (seconds === undefined || !Number.isFinite(seconds)) return "Duration unavailable";
-  const minutes = Math.floor(seconds / 60);
-  const remainder = Math.floor(seconds % 60);
-  return `${minutes}m${remainder ? ` ${remainder}s` : ""}`;
-}
