@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   AlignLeft, ArrowDown, ArrowUpRight, AudioLines, Check, CheckCircle2, ChevronDown,
   ChevronRight, CircleAlert, Clock3, FileAudio2, FileText, LoaderCircle, MessageCircle,
-  MoreHorizontal, Plus, Search, Send, Sparkles, Trash2, Upload, Users, X,
+  MoreHorizontal, Search, Send, Sparkles, Trash2, Upload, Users, X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -382,9 +382,6 @@ function App() {
           <span>meetly<span className="brand-period">.</span></span>
           <button className="icon-button sidebar-close" aria-label="Close menu" onClick={() => setMobileSidebar(false)}><X size={17} /></button>
         </div>
-        <button className="new-meeting-button" onClick={() => setUploadOpen(true)}>
-          <Plus size={17} /> New meeting <span className="shortcut">⌘ U</span>
-        </button>
         <div className="side-label-row">
           <span className="side-label">Workspace</span>
           <ChevronDown size={14} className="muted" />
@@ -446,7 +443,7 @@ function App() {
           <button className="icon-button mobile-menu" aria-label="Open meeting explorer" onClick={() => setMobileSidebar(true)}><AlignLeft size={20} /></button>
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{allMeetingsChatOpen ? "All meetings chat" : "Meetings"}</strong></div>
           <div className="topbar-actions">
-            <button className="topbar-upload" onClick={() => setUploadOpen(true)}><Upload size={15} /> <span>Upload files</span></button>
+            <button className="topbar-upload" onClick={() => setUploadOpen(true)} aria-label="Upload transcripts" title="Upload transcripts"><Upload size={15} /> <span>Upload transcripts</span></button>
             <button className="user-avatar" aria-label="Workspace profile">M</button>
           </div>
         </header>
@@ -499,7 +496,6 @@ function App() {
                     </div>
                   </div>
                   <div className="heading-actions">
-                    <button className="secondary-button" onClick={() => setUploadOpen(true)}><Plus size={16} /> Add transcript</button>
                     <button className="icon-button delete-button" title="Delete meeting" aria-label="Delete meeting" onClick={() => void removeMeeting()}><Trash2 size={16} /></button>
                   </div>
                 </div>
