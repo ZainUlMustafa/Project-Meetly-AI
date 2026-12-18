@@ -101,8 +101,7 @@ npm run dev
 
 Open the Vite URL (normally `http://localhost:5173`), create an account, and
 sign in. The frontend calls the deployed Supabase API even while Vite is
-running locally. The Flask sources in `backend/` are legacy and incompatible
-with the authenticated full-text-search schema; do not run or deploy them.
+running locally; no local Flask API server is needed.
 
 To make the website available online, build it with `npm run build` and deploy
 the frontend's `dist/` output to a static host such as Vercel or Netlify. Set
