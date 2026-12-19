@@ -41,6 +41,14 @@ type ChunkRow = {
   embedding: string | null;
 };
 
+type ChatResponseCacheRow = {
+  user_id: string;
+  cache_key: string;
+  response: Json;
+  expires_at: string;
+  created_at: string;
+};
+
 type SearchResult = Omit<ChunkRow, "search_vector" | "embedding"> & {
   similarity: number;
 };
@@ -73,6 +81,14 @@ export type Database = {
           embedding?: string | null;
         };
         Update: Partial<Omit<ChunkRow, "id" | "meeting_id">>;
+        Relationships: [];
+      };
+      chat_response_cache: {
+        Row: ChatResponseCacheRow;
+        Insert: Omit<ChatResponseCacheRow, "created_at"> & {
+          created_at?: string;
+        };
+        Update: Partial<Omit<ChatResponseCacheRow, "user_id" | "cache_key">>;
         Relationships: [];
       };
     };

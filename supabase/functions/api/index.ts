@@ -261,7 +261,7 @@ async function deleteMeeting(supabase: DatabaseClient, meetingId: string) {
   return { deleted: true, meeting_id: meetingId };
 }
 
-async function chatRequest(request: Request, supabase: DatabaseClient) {
+async function chatRequest(request: Request, supabase: DatabaseClient, userId: string) {
   const body: unknown = await request.json();
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new RequestError("Request body must be a JSON object");
@@ -278,7 +278,13 @@ async function chatRequest(request: Request, supabase: DatabaseClient) {
     typeof (item as Record<string, unknown>).role === "string" &&
     typeof (item as Record<string, unknown>).content === "string"
   );
-  return await chat(supabase, value.message, typeof value.meeting_id === "string" ? value.meeting_id : null, history);
+  return await chat(
+    supabase,
+    userId,
+    value.message,
+    typeof value.meeting_id === "string" ? value.meeting_id : null,
+    history,
+  );
 }
 
 async function handle(request: Request): Promise<Response> {
@@ -296,7 +302,7 @@ async function handle(request: Request): Promise<Response> {
       return await uploadFiles(request, supabase, user.id);
     }
     if (request.method === "POST" && path === "/chat") {
-      return jsonResponse(await chatRequest(request, supabase));
+      return jsonResponse(await chatRequest(request, supabase, user.id));
     }
 
     const analyzeMatch = path.match(/^\/meetings\/([^/]+)\/analyze$/);

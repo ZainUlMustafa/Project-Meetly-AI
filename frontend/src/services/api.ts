@@ -67,6 +67,8 @@ export const api = {
       citations?: import("../types").Citation[];
       model_used?: string;
       fallback_used?: boolean;
+      cache_status: "hit" | "miss" | "store_failed";
+      cache_warning?: string;
     }>("/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

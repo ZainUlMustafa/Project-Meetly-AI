@@ -285,6 +285,8 @@ export default function WorkspacePage({ user }: Props) {
           content: result.answer,
           citations: result.citations ?? [],
           fallbackModel: result.fallback_used ? result.model_used || "Fallback model" : undefined,
+          cacheStatus: result.cache_status,
+          cacheWarning: result.cache_warning,
         }],
       }));
     } catch (error) {

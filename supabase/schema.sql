@@ -22,6 +22,50 @@ alter table public.meetings
 create unique index if not exists meetings_file_path_unique_idx
     on public.meetings (file_path);
 
+create table if not exists public.chat_response_cache (
+    user_id uuid not null references auth.users(id) on delete cascade,
+    cache_key text not null,
+    response jsonb not null,
+    expires_at timestamptz not null,
+    created_at timestamptz not null default now(),
+    primary key (user_id, cache_key)
+);
+
+create index if not exists chat_response_cache_expiry_idx
+    on public.chat_response_cache (user_id, expires_at);
+
+create or replace function public.clear_chat_response_cache_on_meeting_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if tg_op = 'UPDATE' then
+        delete from public.chat_response_cache
+        where user_id in (old.user_id, new.user_id);
+        return new;
+    elsif tg_op = 'DELETE' then
+        delete from public.chat_response_cache
+        where user_id = old.user_id;
+        return old;
+    end if;
+
+    delete from public.chat_response_cache
+    where user_id = new.user_id;
+    return new;
+end;
+$$;
+
+drop trigger if exists clear_chat_response_cache_on_meeting_change
+    on public.meetings;
+create trigger clear_chat_response_cache_on_meeting_change
+    after insert or update or delete on public.meetings
+    for each row execute function public.clear_chat_response_cache_on_meeting_change();
+
+revoke all on function public.clear_chat_response_cache_on_meeting_change()
+    from public, anon, authenticated;
+
 create table if not exists public.transcript_chunks (
     id uuid primary key default gen_random_uuid(),
     meeting_id uuid not null references public.meetings(id) on delete cascade,
@@ -50,6 +94,50 @@ create index if not exists transcript_chunks_meeting_id_idx
 
 create index if not exists transcript_chunks_search_vector_idx
     on public.transcript_chunks using gin (search_vector);
+
+create or replace function public.clear_chat_response_cache_on_chunk_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if tg_op = 'UPDATE' then
+        delete from public.chat_response_cache
+        where user_id in (
+            select meeting.user_id
+            from public.meetings as meeting
+            where meeting.id in (old.meeting_id, new.meeting_id)
+        );
+        return new;
+    elsif tg_op = 'DELETE' then
+        delete from public.chat_response_cache
+        where user_id = (
+            select meeting.user_id
+            from public.meetings as meeting
+            where meeting.id = old.meeting_id
+        );
+        return old;
+    end if;
+
+    delete from public.chat_response_cache
+    where user_id = (
+        select meeting.user_id
+        from public.meetings as meeting
+        where meeting.id = new.meeting_id
+    );
+    return new;
+end;
+$$;
+
+drop trigger if exists clear_chat_response_cache_on_chunk_change
+    on public.transcript_chunks;
+create trigger clear_chat_response_cache_on_chunk_change
+    after insert or update or delete on public.transcript_chunks
+    for each row execute function public.clear_chat_response_cache_on_chunk_change();
+
+revoke all on function public.clear_chat_response_cache_on_chunk_change()
+    from public, anon, authenticated;
 
 drop index if exists public.transcript_chunks_embedding_hnsw_idx;
 drop function if exists public.match_transcript_chunks(vector, float, int, uuid);
@@ -105,9 +193,11 @@ $$;
 
 alter table public.meetings enable row level security;
 alter table public.transcript_chunks enable row level security;
+alter table public.chat_response_cache enable row level security;
 
-revoke all on public.meetings, public.transcript_chunks from anon, authenticated;
+revoke all on public.meetings, public.transcript_chunks, public.chat_response_cache from anon, authenticated;
 grant select, insert, update, delete on public.meetings, public.transcript_chunks to authenticated;
+grant select, insert, update, delete on public.chat_response_cache to authenticated;
 
 drop policy if exists "Users manage their meetings" on public.meetings;
 create policy "Users manage their meetings"
@@ -138,6 +228,14 @@ create policy "Users manage chunks for their meetings"
               and meeting.user_id = auth.uid()
         )
     );
+
+drop policy if exists "Users manage their chat response cache" on public.chat_response_cache;
+create policy "Users manage their chat response cache"
+    on public.chat_response_cache
+    for all
+    to authenticated
+    using (user_id = auth.uid())
+    with check (user_id = auth.uid());
 
 revoke all on function public.search_transcript_chunks(text, int, uuid)
     from public, anon;

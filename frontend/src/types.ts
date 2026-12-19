@@ -59,6 +59,8 @@ export type ChatMessage = {
   content: string;
   citations?: Citation[];
   fallbackModel?: string;
+  cacheStatus?: "hit" | "miss" | "store_failed";
+  cacheWarning?: string;
 };
 
 export type UploadFileState = {

@@ -71,10 +71,16 @@ export default function ChatPanel({
                 {message.role === "assistant" ? "Meetly" : "You"}
                 <span>{message.role === "assistant" ? "AI assistant" : "Just now"}</span>
                 {message.fallbackModel && <span className="model-fallback-badge">Fallback · {message.fallbackModel}</span>}
+                {message.cacheStatus === "hit" && <span className="chat-cache-badge">Cached response</span>}
               </div>
               <div className={`chat-markdown chat-markdown-${message.role}`}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
               </div>
+              {message.cacheWarning && (
+                <p className="chat-cache-warning" role="status">
+                  Response generated, but caching failed: {message.cacheWarning}
+                </p>
+              )}
               {message.citations && message.citations.length > 0 && (
                 <div className="citation-list">
                   <span className="citation-heading">SOURCES</span>

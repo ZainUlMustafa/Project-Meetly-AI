@@ -124,6 +124,49 @@ evidence and cites speakers and timestamps; it does not create embeddings.
 The migration keeps the old vector column nullable for compatibility, but the
 Edge Function no longer reads or writes it.
 
+## Chat response caching
+
+Chat uses a per-user PostgreSQL cache for exact matches. The key includes the
+meeting scope, question, recent conversation history, and model versions; a
+match is reused for five minutes. It does not use embeddings; it stores the
+generated answer and citation metadata, not transcript excerpts or conversation
+history. Changes to a user's meeting data clear that user's cached responses,
+and RLS keeps cache entries isolated between accounts.
+
+For an existing project, run the updated
+[`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor, then
+deploy the updated function from the repository root:
+
+```bash
+supabase functions deploy api
+```
+
+To verify caching in the app:
+
+1. Ask a question in a meeting or in **All meetings**. This request is a cache
+   miss and generates the response.
+2. Reload the page to clear the in-memory chat history, keep the same scope, and
+   ask the exact same question within five minutes. The assistant message should
+   show a **Cached response** badge.
+3. Upload, analyze, or delete a meeting, then repeat the same question. The
+   meeting change clears the user's cache, so the response should be generated
+   again. A caching write problem is shown below the generated answer without
+   discarding that answer.
+4. Sign in as another account and ask the same question. That account has a
+   separate cache.
+
+## Chat content guardrails
+
+Chat uses Gemini safety filters plus server-side instructions to block sexually
+explicit content, illicit-drug discussion, dangerous instructions, hate, and
+harassment. Blocked requests receive a clear refusal instead of a generated
+answer. Chat citation cards show the speaker and timestamp without quoting the
+transcript excerpt; users can open the transcript separately for its original
+content.
+
+These safeguards apply to AI chat only. They do not scan or reject uploaded
+transcripts, change transcript display, or moderate generated meeting analysis.
+
 ## Optional: prepare sample transcripts
 
 The AMI exporter is independent of the web app. With Python 3.11 or newer:
